@@ -1,0 +1,42 @@
+{
+  "name": "@themoonlightlabs/shipcheck",
+  "version": "0.1.0",
+  "description": "Open-internet release-readiness auditor & launch-kit generator for npm/PyPI packaging, OIDC CI/CD, Docker, and edge deploys.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "shipcheck": "./bin/shipcheck.mjs"
+  },
+  "exports": {
+    ".": "./src/auditor.mjs",
+    "./generator": "./src/generator.mjs",
+    "./github": "./src/github.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TheMoonlightLabs/shipcheck.git"
+  },
+  "homepage": "https://themoonlightlabs.github.io/shipcheck/",
+  "keywords": [
+    "release-engineering",
+    "ci-cd",
+    "oidc",
+    "packaging",
+    "docker",
+    "cloudflare-workers",
+    "audit"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "audit:self": "node ./bin/shipcheck.mjs audit ."
+  }
+}
