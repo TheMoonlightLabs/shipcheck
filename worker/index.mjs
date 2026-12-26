@@ -3,6 +3,8 @@
  * Live open-internet release-readiness auditor & launch-kit generator.
  */
 
+import { authorizePaidRequest } from "../src/paygate.mjs";
+
 const VERSION = "0.1.0";
 const GH_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SECRET_PATTERNS = [
@@ -15,15 +17,17 @@ const SECRET_PATTERNS = [
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, PAYMENT-SIGNATURE, X-PAYMENT",
+  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-Payment-Rail",
 };
 
-function jsonResponse(data, status = 200) {
+function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       ...CORS_HEADERS,
+      ...extraHeaders,
     },
   });
 }
@@ -223,7 +227,7 @@ function generateLaunchKit(ecosystem = "node", name = "my-tool") {
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, env = {}, _ctx, fetchImpl = fetch) {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -238,6 +242,7 @@ export default {
           "GET /health": "Health check",
           "GET /audit?repo=owner/name": "Audit a live public GitHub repository",
           "POST /audit": "Audit a submitted { repo, paths, files } manifest snapshot",
+          "POST /audit/batch": "Batch release-readiness audit (x402 v2 $0.01 USDC or Stripe Bearer pgk_... API key)",
           "GET /kit?ecosystem=node&name=my-tool": "Generate OIDC CI/CD + hardened Dockerfile launch kit",
         },
       });
@@ -270,6 +275,49 @@ export default {
       } catch (err) {
         return jsonResponse({ error: `Invalid JSON: ${err.message}` }, 400);
       }
+    }
+
+    if (url.pathname === "/audit/batch" && request.method === "POST") {
+      const auth = await authorizePaidRequest(request, { X402_BATCH_PRICE_USD: 0.01, ...env }, fetchImpl);
+      if (!auth.ok) {
+        return jsonResponse(auth.body, auth.status, auth.headers);
+      }
+
+      let body;
+      try {
+        body = await request.json();
+      } catch (err) {
+        return jsonResponse({ error: `Invalid JSON: ${err.message}` }, 400);
+      }
+
+      if (!body || !Array.isArray(body.snapshots) || body.snapshots.length === 0 || body.snapshots.length > 20) {
+        return jsonResponse({ error: "Expected { snapshots: [{ repo?, paths?, files? }] } (1..20 snapshots)" }, 400);
+      }
+
+      const audits = body.snapshots.map((snap, idx) =>
+        auditRepoSnapshot({ repo: snap?.repo || `repo-${idx}`, ...snap })
+      );
+
+      const extraHeaders = { "X-Payment-Rail": auth.rail };
+      if (auth.rail === "x402" && auth.settle) {
+        const settlement = await auth.settle();
+        if (!settlement.ok) {
+          return jsonResponse({ error: "x402 settlement failed", details: settlement.raw }, 402);
+        }
+        extraHeaders["PAYMENT-RESPONSE"] = settlement.header;
+      }
+
+      return jsonResponse(
+        {
+          ok: true,
+          rail: auth.rail,
+          payer: auth.payer,
+          count: audits.length,
+          audits,
+        },
+        200,
+        extraHeaders
+      );
     }
 
     if (url.pathname === "/kit" && request.method === "GET") {
