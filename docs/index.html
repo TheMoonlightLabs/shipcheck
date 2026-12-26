@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShipCheck — Open-Internet Release Readiness Auditor</title>
+  <style>
+    :root { --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e; --pass: #3fb950; --warn: #d29922; --fail: #f85149; --accent: #58a6ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 2rem 1.25rem; }
+    h1 { margin: 0 0 0.25rem; font-size: 1.85rem; }
+    .sub { color: var(--muted); margin: 0 0 1.5rem; }
+    .bar { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+    input[type="text"] { flex: 1; min-width: 240px; padding: 0.65rem 0.9rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 0.95rem; }
+    button { padding: 0.65rem 1.15rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #0d1117; font-weight: 600; cursor: pointer; }
+    button.secondary { background: transparent; color: var(--accent); }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1.25rem; margin-bottom: 1rem; }
+    .score-row { display: flex; align-items: baseline; gap: 1.25rem; flex-wrap: wrap; }
+    .grade { font-size: 2.4rem; font-weight: 800; }
+    .pass { color: var(--pass); } .warn { color: var(--warn); } .fail { color: var(--fail); }
+    .check { display: flex; justify-content: space-between; gap: 1rem; padding: 0.55rem 0; border-bottom: 1px solid var(--border); }
+    .check:last-child { border-bottom: none; }
+    .fix { color: var(--muted); font-size: 0.85rem; margin-top: 0.2rem; }
+    pre { background: #090c10; border: 1px solid var(--border); border-radius: 6px; padding: 0.85rem; overflow-x: auto; font-size: 0.82rem; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>ShipCheck</h1>
+    <p class="sub">Open-internet release-readiness auditor &amp; OIDC/Docker launch-kit generator. Powered by <a href="https://github.com/TheMoonlightLabs/shipcheck">TheMoonlightLabs/shipcheck</a>.</p>
+
+    <div class="bar">
+      <input id="repoInput" type="text" value="TheMoonlightLabs/shipcheck" placeholder="owner/repo (e.g. TheMoonlightLabs/deppulse)" />
+      <button id="auditBtn">Audit Repo</button>
+      <button id="kitNodeBtn" class="secondary">Node Launch Kit</button>
+      <button id="kitPyBtn" class="secondary">Python Launch Kit</button>
+    </div>
+
+    <div id="status" class="sub"></div>
+    <div id="output"></div>
+  </div>
+
+  <script>
+    const API = "https://an-zane-shipcheck.moonlightlabs.workers.dev";
+    const statusEl = document.getElementById("status");
+    const outputEl = document.getElementById("output");
+    const repoInput = document.getElementById("repoInput");
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function runAudit() {
+      const repo = repoInput.value.trim();
+      if (!repo) return;
+      statusEl.textContent = `Auditing ${repo}...`;
+      outputEl.innerHTML = "";
+      try {
+        const res = await fetch(`${API}/audit?repo=${encodeURIComponent(repo)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        statusEl.textContent = `Audited ${data.repo} (${data.ecosystem}) at ${data.generatedAt}`;
+        const cls = data.score >= 80 ? "pass" : data.score >= 60 ? "warn" : "fail";
+        const checksHtml = data.checks.map((c) => `
+          <div class="check">
+            <div>
+              <strong class="${c.status}">[${c.status.toUpperCase()}]</strong> ${esc(c.title)}
+              <div class="fix">${esc(c.detail)}${c.fix ? ` — <em>Fix: ${esc(c.fix)}</em>` : ""}</div>
+            </div>
+            <div><strong>${c.points}/${c.maxPoints}</strong></div>
+          </div>`).join("");
+        outputEl.innerHTML = `
+          <div class="card">
+            <div class="score-row">
+              <div class="grade ${cls}">${esc(data.grade)}</div>
+              <div><strong>${data.score}/${data.maxScore}</strong> — Ready to ship: <strong class="${data.readyToShip ? "pass" : "fail"}">${data.readyToShip ? "YES" : "NO"}</strong></div>
+              <div class="sub">${data.summary.passed} pass · ${data.summary.warnings} warn · ${data.summary.failed} fail</div>
+            </div>
+          </div>
+          <div class="card">${checksHtml}</div>`;
+      } catch (err) {
+        statusEl.textContent = `Error: ${err.message}`;
+      }
+    }
+
+    async function loadKit(eco) {
+      statusEl.textContent = `Generating ${eco} launch kit...`;
+      outputEl.innerHTML = "";
+      try {
+        const res = await fetch(`${API}/kit?ecosystem=${eco}&name=my-tool`);
+        const data = await res.json();
+        statusEl.textContent = `Generated ${eco} OIDC CI/CD + hardened Dockerfile launch kit`;
+        outputEl.innerHTML = Object.entries(data.files).map(([name, content]) => `
+          <div class="card">
+            <strong>${esc(name)}</strong>
+            <pre>${esc(content)}</pre>
+          </div>`).join("");
+      } catch (err) {
+        statusEl.textContent = `Error: ${err.message}`;
+      }
+    }
+
+    document.getElementById("auditBtn").addEventListener("click", runAudit);
+    document.getElementById("kitNodeBtn").addEventListener("click", () => loadKit("node"));
+    document.getElementById("kitPyBtn").addEventListener("click", () => loadKit("python"));
+    repoInput.addEventListener("keydown", (e) => { if (e.key === "Enter") runAudit(); });
+  </script>
+</body>
+</html>
